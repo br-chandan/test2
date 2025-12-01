@@ -1,0 +1,322 @@
+version: '3.8'
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7.0
+    container_name: smarterp-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: smarterp360
+      MONGO_INITDB_DATABASE: smarterp
+    volumes:
+      - mongodb_data:/data/db
+      - ./init-mongo.js:/docker-entrypoint-initdb.d/init-mongo.js:ro
+    networks:
+      - smarterp-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # PostgreSQL Database (for Finance service)
+  postgres:
+    image: postgres:16
+    container_name: smarterp-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: smarterp
+      POSTGRES_PASSWORD: smarterp360
+      POSTGRES_DB: smarterp_finance
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - smarterp-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smarterp -d smarterp_finance"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Redis for caching and sessions
+  redis:
+    image: redis:7-alpine
+    container_name: smarterp-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass smarterp360
+    volumes:
+      - redis_data:/data
+    networks:
+      - smarterp-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "smarterp360", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Kafka + Zookeeper for event-driven messaging
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: smarterp-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_logs:/var/lib/zookeeper/log
+    networks:
+      - smarterp-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: smarterp-kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - smarterp-network
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: smarterp-api-gateway
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      AUTH_SERVICE_URL: http://auth-service:3001
+      PROCUREMENT_SERVICE_URL: http://procurement-service:3002
+      INVENTORY_SERVICE_URL: http://inventory-service:3003
+      SALES_SERVICE_URL: http://sales-service:3004
+      FINANCE_SERVICE_URL: http://finance-service:3005
+      HR_SERVICE_URL: http://hr-service:3006
+      AI_SERVICE_URL: http://ai-service:3007
+      REDIS_URL: redis://:smarterp360@redis:6379
+      JWT_SECRET: ${JWT_SECRET:-smarterp360-jwt-secret-change-in-production}
+    depends_on:
+      - redis
+      - auth-service
+    networks:
+      - smarterp-network
+
+  # Auth Service
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    container_name: smarterp-auth-service
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_auth?authSource=admin
+      REDIS_URL: redis://:smarterp360@redis:6379
+      JWT_SECRET: ${JWT_SECRET:-smarterp360-jwt-secret-change-in-production}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-smarterp360-refresh-secret-change-in-production}
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # Procurement Service
+  procurement-service:
+    build:
+      context: ./services/procurement-service
+      dockerfile: Dockerfile
+    container_name: smarterp-procurement-service
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_procurement?authSource=admin
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # Inventory Service
+  inventory-service:
+    build:
+      context: ./services/inventory-service
+      dockerfile: Dockerfile
+    container_name: smarterp-inventory-service
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_inventory?authSource=admin
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # Sales Service
+  sales-service:
+    build:
+      context: ./services/sales-service
+      dockerfile: Dockerfile
+    container_name: smarterp-sales-service
+    restart: unless-stopped
+    ports:
+      - "3004:3004"
+    environment:
+      NODE_ENV: production
+      PORT: 3004
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_sales?authSource=admin
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # Finance Service
+  finance-service:
+    build:
+      context: ./services/finance-service
+      dockerfile: Dockerfile
+    container_name: smarterp-finance-service
+    restart: unless-stopped
+    ports:
+      - "3005:3005"
+    environment:
+      NODE_ENV: production
+      PORT: 3005
+      DATABASE_URL: postgres://smarterp:smarterp360@postgres:5432/smarterp_finance
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # HR Service
+  hr-service:
+    build:
+      context: ./services/hr-service
+      dockerfile: Dockerfile
+    container_name: smarterp-hr-service
+    restart: unless-stopped
+    ports:
+      - "3006:3006"
+    environment:
+      NODE_ENV: production
+      PORT: 3006
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_hr?authSource=admin
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # AI Service
+  ai-service:
+    build:
+      context: ./services/ai-service
+      dockerfile: Dockerfile
+    container_name: smarterp-ai-service
+    restart: unless-stopped
+    ports:
+      - "3007:3007"
+    environment:
+      NODE_ENV: production
+      PORT: 3007
+      MONGODB_URI: mongodb://admin:smarterp360@mongodb:27017/smarterp_ai?authSource=admin
+      KAFKA_BROKERS: kafka:29092
+      PROCUREMENT_SERVICE_URL: http://procurement-service:3002
+      INVENTORY_SERVICE_URL: http://inventory-service:3003
+      SALES_SERVICE_URL: http://sales-service:3004
+      FINANCE_SERVICE_URL: http://finance-service:3005
+      HR_SERVICE_URL: http://hr-service:3006
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    networks:
+      - smarterp-network
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: smarterp-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    environment:
+      VITE_API_URL: http://localhost:3000/api
+    depends_on:
+      - api-gateway
+    networks:
+      - smarterp-network
+
+volumes:
+  mongodb_data:
+  postgres_data:
+  redis_data:
+  zookeeper_data:
+  zookeeper_logs:
+  kafka_data:
+
+networks:
+  smarterp-network:
+    driver: bridge

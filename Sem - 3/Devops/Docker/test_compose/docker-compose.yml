@@ -1,0 +1,7 @@
+services:
+  java_p:
+    build: ./first_container
+    container_name: java_container
+  python_p:
+    build: ./second_container
+    container_name: python_container

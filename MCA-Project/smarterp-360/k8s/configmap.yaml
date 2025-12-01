@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smarterp-config
+  namespace: smarterp
+data:
+  NODE_ENV: "production"
+  
+  # Service URLs
+  API_GATEWAY_URL: "http://api-gateway-service:3000"
+  AUTH_SERVICE_URL: "http://auth-service:3001"
+  PROCUREMENT_SERVICE_URL: "http://procurement-service:3002"
+  INVENTORY_SERVICE_URL: "http://inventory-service:3003"
+  SALES_SERVICE_URL: "http://sales-service:3004"
+  FINANCE_SERVICE_URL: "http://finance-service:3005"
+  HR_SERVICE_URL: "http://hr-service:3006"
+  AI_SERVICE_URL: "http://ai-service:3007"
+  
+  # Kafka
+  KAFKA_BROKERS: "kafka-service:9092"
+  
+  # MongoDB
+  MONGODB_HOST: "mongodb-service"
+  MONGODB_PORT: "27017"
+  
+  # PostgreSQL
+  POSTGRES_HOST: "postgres-service"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "smarterp_finance"
+  
+  # Redis
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: smarterp-secrets
+  namespace: smarterp
+type: Opaque
+stringData:
+  # MongoDB
+  MONGODB_USERNAME: "admin"
+  MONGODB_PASSWORD: "smarterp360"
+  
+  # PostgreSQL
+  POSTGRES_USER: "smarterp"
+  POSTGRES_PASSWORD: "smarterp360"
+  
+  # Redis
+  REDIS_PASSWORD: "smarterp360"
+  
+  # JWT
+  JWT_SECRET: "smarterp360-jwt-secret-change-in-production"
+  JWT_REFRESH_SECRET: "smarterp360-refresh-secret-change-in-production"
